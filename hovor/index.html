@@ -127,6 +127,14 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .grid{flex:1;display:grid;gap:10px;min-height:0;align-content:center;justify-content:center;grid-template-columns:1fr}
 .grid.n2{grid-template-columns:1fr 1fr}
 .grid.n3,.grid.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+/* 5–10 lidí: mřížka 3×2, 3×3, 4×3; šířka podle výšky okna, ať se dlaždice vejdou bez posouvání */
+.grid.n5,.grid.n6{grid-template-columns:repeat(3,minmax(0,1fr));max-width:calc((100vh - 175px) / 2 * 16 / 9 * 3 + 20px)}
+.grid.n7,.grid.n8,.grid.n9{grid-template-columns:repeat(3,minmax(0,1fr));max-width:calc((100vh - 195px) / 3 * 16 / 9 * 3 + 20px)}
+.grid.n10{grid-template-columns:repeat(4,minmax(0,1fr));max-width:calc((100vh - 195px) / 3 * 16 / 9 * 4 + 30px)}
+.grid.n5,.grid.n6,.grid.n7,.grid.n8,.grid.n9,.grid.n10{width:100%;margin:auto}
+.grid.n5 .tile,.grid.n6 .tile,.grid.n7 .tile,.grid.n8 .tile,.grid.n9 .tile,.grid.n10 .tile{height:auto}
+.grid.n7 .tag,.grid.n8 .tag,.grid.n9 .tag,.grid.n10 .tag{font-size:12px;padding:3px 7px;left:6px;bottom:6px}
+.grid.n7 .av b,.grid.n8 .av b,.grid.n9 .av b,.grid.n10 .av b{width:54px;height:54px;font-size:21px}
 .grid.n1 .tile{max-width:min(100%,calc((100vh - 150px) * 16 / 9));margin:auto;width:100%}
 .tile{position:relative;background:var(--dark2);border-radius:14px;overflow:hidden;min-height:0;min-width:0;aspect-ratio:16/9;width:100%;max-height:100%;justify-self:center;align-self:center;outline:3px solid transparent;transition:outline-color .15s}
 .grid.n3 .tile,.grid.n4 .tile,.grid.n2 .tile{height:auto}
@@ -236,6 +244,10 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke
   .grid.n1{grid-template-rows:1fr}
   .grid.n2{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
   .grid.n3,.grid.n4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}
+  .grid{max-width:none!important}
+  .grid.n5,.grid.n6{grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr)}
+  .grid.n7,.grid.n8{grid-template-columns:1fr 1fr;grid-template-rows:repeat(4,1fr)}
+  .grid.n9,.grid.n10{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,1fr)}
   #grid .tile{aspect-ratio:auto;height:100%;max-height:none;max-width:none}
   .grid.n3 .tile:first-child{grid-column:1 / -1}
   .stagewrap.has-stage .grid{align-content:start}
@@ -388,19 +400,25 @@ const IC = {
 const ic = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24">' + IC[n] + "</svg>";
 const COLORS = ["#2563eb", "#0e7490", "#7c3aed", "#0f766e", "#b45309", "#be185d", "#4338ca", "#15803d", "#c2410c"];
 const colorOf = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
+const lidi = n => n + (n >= 2 && n <= 4 ? " lidé" : " lidí");
 const initials = n => String(n || "?").replace(/\(.*?\)/g, "").trim().split(/\s+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
 
 /* ---------- server ---------- */
-async function api(action, body, retries) {
+/* každý dotaz má časový limit: dotaz, na který Google nikdy neodpoví, nesmí zastavit hovor */
+async function api(action, body, retries, ms) {
   retries = retries == null ? 2 : retries;
   for (let i = 0; ; i++) {
+    const ac = window.AbortController ? new AbortController() : null;
+    const tm = ac ? setTimeout(() => ac.abort(), ms || 25000) : 0;
     try {
       if (!CFG.api || /VLOŽ/.test(CFG.api)) { const e = new Error("Hovor ještě není nastavený (chybí adresa serveru v config.js)."); e.code = "config"; throw e; }
-      const r = await fetch(CFG.api, { method: "POST", body: JSON.stringify(Object.assign({ action }, body || {})), headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow", cache: "no-store" });
+      const r = await fetch(CFG.api, { method: "POST", body: JSON.stringify(Object.assign({ action }, body || {})), headers: { "Content-Type": "text/plain;charset=utf-8" }, redirect: "follow", cache: "no-store", signal: ac ? ac.signal : undefined });
       const j = await r.json();
+      clearTimeout(tm);
       if (!j.ok) { const e = new Error(j.error || "Chyba serveru"); e.code = j.code || "server"; throw e; }
       return j.data;
     } catch (e) {
+      clearTimeout(tm);
       const net = !e.code;
       if ((!net && e.code !== "busy") || i >= retries) { if (net) { e.code = "net"; e.message = "Nepodařilo se spojit se serverem. Zkontroluj připojení k internetu."; } throw e; }
       await sleep(700 * (i + 1));
@@ -752,14 +770,20 @@ const Blur = (() => {
    Nabídku posílá vždy účastník s „menším“ pid, takže se nabídky nikdy nekříží.
    Zapnutí/vypnutí kamery, rozostření i sdílení obrazovky jen vymění stopu (replaceTrack).
    ===================================================================== */
-let ICE = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+let ICE = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }], ICE_AT = 0;
+/* údaje pro TURN platí omezenou dobu: při obnově spojení si po 3 h vezmeme nové */
+async function refreshIce(force) {
+  if (!SESS || (!force && Date.now() - ICE_AT < 3 * 3600000)) return;
+  try { const x = await api("ice", { pin: SESS.pin, pid: SESS.pid, pt: SESS.pt }, 1, 12000); if (x && x.iceServers && x.iceServers.length) { ICE = x.iceServers; ICE_AT = Date.now(); } } catch (e) { }
+}
 const Peers = (() => {
   const P = new Map();
   const local = i => i === 0 ? L.micTrack : i === 1 ? L.outVideo : L.screen;
   function bitrate(o) {
     const n = Math.max(1, P.size), cam = o.tx[1] && o.tx[1].sender, scr = o.tx[2] && o.tx[2].sender;
     const set = (snd, max, scale) => { if (!snd || !snd.getParameters) return; const p = snd.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings[0].maxBitrate = max; if (scale) p.encodings[0].scaleResolutionDownBy = scale; snd.setParameters(p).catch(() => { }); };
-    set(cam, n === 1 ? 1500000 : n === 2 ? 900000 : 650000, n >= 3 ? 1.5 : 1);
+    /* čím víc lidí, tím menší obraz: každý posílá video každému zvlášť */
+    set(cam, n === 1 ? 1500000 : n === 2 ? 900000 : n === 3 ? 650000 : n <= 5 ? 400000 : n <= 7 ? 280000 : 200000, n <= 2 ? 1 : n === 3 ? 1.5 : n <= 5 ? 2 : 3);
     set(scr, 2500000);
   }
   function attach(o) { o.tx.forEach((t, i) => { if (t.sender) t.sender.replaceTrack(local(i) || null).catch(() => { }); }); }
@@ -768,8 +792,8 @@ const Peers = (() => {
     const o = { pid, pc, initiator, gen, tx: [], pend: [], tracks: {}, dc: null, at: Date.now(), state: "new", restarted: 0, relay: false };
     if (initiator) { o.tx = [pc.addTransceiver("audio", { direction: "sendrecv" }), pc.addTransceiver("video", { direction: "sendrecv" }), pc.addTransceiver("video", { direction: "sendrecv" })]; attach(o); }
     o.dc = pc.createDataChannel("hv", { negotiated: true, id: 0, ordered: true });
-    o.dc.onopen = () => { sendDc(o, { t: "st", st: myState() }); };
-    o.dc.onmessage = e => { try { onApp(pid, JSON.parse(e.data)); } catch (x) { } };
+    o.dc.onopen = () => { o.rx = Date.now(); sendDc(o, { t: "st", st: myState() }); };
+    o.dc.onmessage = e => { o.rx = Date.now(); try { const m = JSON.parse(e.data); if (m.t !== "pg") onApp(pid, m); } catch (x) { } };
     pc.onicecandidate = e => { if (e.candidate) signal(pid, "ice", { gen: o.gen, c: e.candidate.toJSON() }); };
     pc.ontrack = e => {
       const idx = pc.getTransceivers().indexOf(e.transceiver);
@@ -781,8 +805,8 @@ const Peers = (() => {
     };
     pc.onconnectionstatechange = () => {
       o.state = pc.connectionState;
-      if (o.state === "connected") { o.restarted = 0; bitrate(o); stats(o); }
-      if (o.state === "failed" && o.initiator && !o.restarted) { o.restarted = Date.now(); try { pc.restartIce(); } catch (e) { } }
+      if (o.state === "connected") { o.restarted = 0; o.rx = Date.now(); bitrate(o); stats(o); }
+      if (o.state === "failed" && o.initiator && !o.restarted) { o.restarted = Date.now(); restartIce(o); }
       renderTiles();
     };
     pc.onnegotiationneeded = async () => {
@@ -799,6 +823,38 @@ const Peers = (() => {
     P.delete(pid); Meters.delete(pid);
   }
   function newGen() { return Math.random().toString(36).slice(2, 10); }
+  async function restartIce(o) {
+    try { await refreshIce(); o.pc.setConfiguration({ iceServers: ICE, bundlePolicy: "max-bundle" }); } catch (e) { }
+    try { o.pc.restartIce(); } catch (e) { }
+  }
+  /* kontrola každé 3 s: spojení musí být „connected“ a datovým kanálem musí chodit živé zprávy.
+     Když ne: nejdřív restart ICE (s novými údaji pro TURN), pak úplně nové spojení. Funguje na obou stranách. */
+  function health() {
+    if (!SESS || SESS.status !== "member" || !ROOM) return;
+    const now = Date.now(), on = {};
+    ROOM.members.forEach(m => { on[m.pid] = m.on !== false; });
+    P.forEach(o => {
+      if (o.dc && o.dc.readyState === "open") sendDc(o, { t: "pg" });
+      const dcDead = o.dc && o.dc.readyState === "open" && now - (o.rx || o.at) > 15000;
+      const bad = o.state !== "connected" || dcDead || (o.dc && o.dc.readyState !== "open" && now - o.at > 20000);
+      if (!bad) { o.badSince = 0; return; }
+      if (!o.badSince) o.badSince = now;
+      const dur = now - o.badSince;
+      if (!on[o.pid]) return;   /* protějšek se neozývá serveru – počkat, server ho případně vrátí */
+      if (o.initiator) {
+        if (dur > 6000 && now - (o.lastIce || 0) > 12000 && o.pc.connectionState !== "new") { o.lastIce = now; restartIce(o); }
+        if (dur > 25000 && now - o.at > 25000) { const id = o.pid; close(id); make(id, true, newGen()); }
+      } else if (dur > 25000 && now - (o.lastHi || 0) > 20000 && now - o.at > 25000) {
+        const id = o.pid; close(id); signal(id, "hi", {});   /* požádat protějšek o nové spojení */
+        const n = make(id, false, "x" + newGen()); n.lastHi = now;
+      }
+    });
+  }
+  /* „Obnovit spojení“ – všechna spojení znovu, bez obnovení stránky */
+  function resetAll() {
+    if (!ROOM) return;
+    ROOM.members.forEach(m => { if (m.pid === SESS.pid) return; close(m.pid); signal(m.pid, "hi", {}); if (SESS.pid < m.pid) make(m.pid, true, newGen()); });
+  }
   /* podle seznamu účastníků: založ chybějící spojení, zavři spojení s těmi, kdo odešli */
   function sync(members) {
     const ids = new Set(members.map(m => m.pid));
@@ -808,7 +864,7 @@ const Peers = (() => {
       const o = P.get(m.pid);
       if (SESS.pid < m.pid) {
         if (!o) make(m.pid, true, newGen());
-        else if (o.state !== "connected" && o.initiator && Date.now() - Math.max(o.at, o.restarted) > 25000 && m.on) { close(m.pid); make(m.pid, true, newGen()); }   /* nespojilo se → znovu */
+
       }
     });
     P.forEach(bitrate);
@@ -859,7 +915,7 @@ const Peers = (() => {
     } catch (e) { }
   }
   setInterval(() => { P.forEach(o => { if (o.state === "connected") stats(o); }); }, 5000);
-  return { P, sync, onSignal, close, broadcast, setTrack, sendDc, closeAll() { [...P.keys()].forEach(close); }, worstQ() { let q = 3; P.forEach(o => { if (o.q) q = Math.min(q, o.q); }); return q; } };
+  return { P, sync, onSignal, close, broadcast, setTrack, sendDc, health, resetAll, closeAll() { [...P.keys()].forEach(close); }, worstQ() { let q = 3; P.forEach(o => { if (o.q) q = Math.min(q, o.q); }); return q; } };
 })();
 
 /* =====================================================================
@@ -888,36 +944,48 @@ async function enterSession(r, fresh) {
 }
 async function becameMember() {
   SESS.status = "member";
-  try { const x = await api("ice", { pin: SESS.pin, pid: SESS.pid, pt: SESS.pt }); if (x && x.iceServers && x.iceServers.length) ICE = x.iceServers; } catch (e) { }
+  await refreshIce(true);
   show("call"); startTimer(); renderControls();
   toIS("hov:call", { state: "start", pin: SESS.pin });
 }
+let LOOPID = 0, loopTick = 0, pollAt = 0, pollOkAt = 0;
 async function loop() {
+  const my = ++LOOPID;
   running = true;
-  while (SESS) {
-    const t0 = Date.now();
-    await pollOnce();
-    if (!SESS) break;
+  while (SESS && my === LOOPID) {
+    const t0 = Date.now(); loopTick = t0;
+    try { await pollOnce(); } catch (e) { pollBusy = false; }   /* chyba v jednom kole nesmí dotazování zastavit */
+    if (!SESS || my !== LOOPID) break;
     const iv = Date.now() < hotUntil ? 350 : SESS.status === "waiting" ? 1500 : 2000;
     const left = t0 + iv - Date.now();
     if (left > 0 && !OUT.length) await new Promise(r => { wake = r; setTimeout(() => { if (wake === r) { wake = null; r(); } }, left); });
     else await sleep(60);
   }
-  running = false;
+  if (my === LOOPID) running = false;
 }
+/* hlídač: když se dotazování zasekne, rozjede ho znovu (běží ve workeru, aby ho prohlížeč na pozadí nebrzdil) */
+function watchdog() {
+  if (!SESS) return;
+  const now = Date.now();
+  if (pollBusy && now - pollAt > 30000) pollBusy = false;
+  if (!running || now - loopTick > 35000) { running = false; loop(); }
+  Peers.health();
+}
+try { const w = new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),3000)"], { type: "text/javascript" }))); w.onmessage = watchdog; }
+catch (e) { setInterval(watchdog, 3000); }
 async function pollOnce() {
   if (pollBusy || !SESS) return;
-  pollBusy = true; PH = "api";
+  pollBusy = true; PH = "api"; pollAt = Date.now();
   const out = OUT.splice(0, 60);
   let r;
   try {
-    r = await api("poll", { pin: SESS.pin, pid: SESS.pid, pt: SESS.pt, st: myState(), ack: ACK, out }, 0);
-    fails = 0; $("netW").classList.add("hide");
+    r = await api("poll", { pin: SESS.pin, pid: SESS.pid, pt: SESS.pt, st: myState(), ack: ACK, out }, 0, 15000);
+    fails = 0; pollOkAt = Date.now(); $("netW").classList.add("hide");
   } catch (e) {
     OUT.unshift(...out); pollBusy = false; fails++;
     if (fails >= 3) $("netW").classList.remove("hide");
     if (e.code === "bad_input") leaveCall("left");
-    await sleep(Math.min(8000, 800 * fails));
+    await sleep(Math.min(5000, 700 * fails));
     return;
   }
   pollBusy = false;
@@ -929,6 +997,7 @@ async function pollOnce() {
   SESS.host = !!r.me.host;
   const prev = ROOM || { members: r.room.members, waiting: [], settings: r.room.settings }; ROOM = r.room;   /* po vstupu ohlásit i ty, kdo už čekají */
   if (SESS.status !== "member") await becameMember();
+  if (r.me.restored) { SESS.needHi = true; toast("Spojení se serverem se obnovilo, znovu se připojuji k ostatním."); }   /* po výpadku: navázat spojení s ostatními znovu */
   if (wasHost !== SESS.host && SESS.host && prev.pin) { toast("Jsi teď hostitel místnosti."); beep("join"); }
   ROOM.members.forEach(m => { const p = PEERST[m.pid]; if (!p || m.v >= p.v) PEERST[m.pid] = { mic: m.mic, cam: m.cam, hand: m.hand, ha: m.ha, sh: m.sh, blur: m.blur, q: m.q, v: m.v }; });
   diffRoom(prev, ROOM);
@@ -1040,7 +1109,7 @@ function updateWait(room) {
   if (!room) return;
   $("wH").textContent = "Žádáš o vstup do místnosti " + room.title.replace(/^Třída /, "");
   const h = room.hosts || [];
-  $("wTxt").innerHTML = room.full ? esc(room.title) + " je teď plná (nejvýš 4 lidé). Počkej, až někdo odejde." :
+  $("wTxt").innerHTML = room.full ? esc(room.title) + " je teď plná (nejvýš " + lidi(room.max || 4) + "). Počkej, až někdo odejde." :
     h.length ? (h.length > 1 ? "Učitelé " : "Učitel ") + h.map(x => "<b>" + esc(x) + "</b>").join(", ") + " tě brzy pustí dovnitř." :
     "Ve třídě zatím není žádný učitel. Jakmile přijde, pustí tě dovnitř.";
 }
@@ -1104,7 +1173,7 @@ function renderTiles() {
   if (stageAv) { const bb = $("stageAv").firstChild; bb.textContent = initials(stageAv.name); bb.style.background = colorOf(stageAv.name); }
   $("stageTag").innerHTML = stageLabel;
   const order = members.slice();
-  grid.className = "grid n" + Math.min(4, order.length);
+  grid.className = "grid n" + Math.min(10, order.length);
   order.forEach((m, i) => {
     const t = tileEl(m.pid), me = m.pid === SESS.pid, st = stOf(m.pid), o = Peers.P.get(m.pid);
     if (t.el.parentNode !== grid || grid.children[i] !== t.el) grid.insertBefore(t.el, grid.children[i] || null);
@@ -1198,11 +1267,26 @@ function popAt(btn, html, setup) {
 }
 function closePopOut(e) { const p = $("pop"); if (p && p.contains(e.target)) { document.addEventListener("click", closePopOut, { once: true }); return; } closePop(); }
 function closePop() { const p = $("pop"); if (p) p.remove(); }
+/* přehled spojení (pro hledání potíží) */
+function connInfo() {
+  const box = document.createElement("div");
+  const draw = () => {
+    const now = Date.now(), rows = (ROOM ? ROOM.members : []).filter(m => m.pid !== SESS.pid).map(m => {
+      const o = Peers.P.get(m.pid), st = o ? { connected: "spojeno", connecting: "připojuji", new: "začínám", disconnected: "přerušeno", failed: "selhalo", closed: "zavřeno" }[o.state] || o.state : "není";
+      return "<tr><td>" + esc(m.name) + "</td><td>" + st + (o && o.relay ? " (přes TURN)" : "") + "</td><td>" + (o && o.rx ? Math.round((now - o.rx) / 1000) + " s" : "–") + "</td></tr>";
+    }).join("");
+    box.innerHTML = '<p class="note">Server: poslední odpověď před ' + (pollOkAt ? Math.round((now - pollOkAt) / 1000) + " s" : "–") + (fails ? " · neúspěšné pokusy: " + fails : "") + '</p><table style="width:100%;font-size:13px;border-collapse:collapse"><tr style="text-align:left;color:#64748b"><th>Kdo</th><th>Spojení</th><th>Poslední zpráva</th></tr>' + (rows || '<tr><td colspan="3">V místnosti nikdo další není.</td></tr>') + "</table>";
+  };
+  draw(); const iv = setInterval(() => { if (!document.body.contains(box)) clearInterval(iv); else draw(); }, 1000);
+  modal("Stav spojení", "", [{ t: "Obnovit spojení", cls: "", f: () => { Peers.resetAll(); refreshIce(true); return false; } }, { t: "Zavřít" }], box);
+}
 function moreMenu() {
   const items = [
     ["blur", L.blur ? "Vypnout rozostření pozadí" : "Rozostřit pozadí", () => { if (!L.cam) toast("Rozostření se projeví, až zapneš kameru."); setBlur(!L.blur); }],
     ["share", L.screen ? "Ukončit sdílení obrazovky" : "Sdílet obrazovku", () => L.screen ? stopShare() : startShare(), "share-m"],
     ["gear", "Nastavení zvuku a obrazu", devicesModal],
+    ["phone", "Obnovit spojení s ostatními", () => { Peers.resetAll(); refreshIce(true); toast("Navazuji spojení znovu…"); }],
+    ["users", "Stav spojení", connInfo],
     ["full", document.fullscreenElement ? "Ukončit celou obrazovku" : "Celá obrazovka", () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast("Celou obrazovku tu prohlížeč nepovolil.")); }]
   ];
   if (window.innerWidth <= 800 && (!ROOM || ROOM.settings.react || isHost())) items.unshift(["smile", "Reakce", () => setTimeout(() => reactMenu($("bMore")), 0)]);
@@ -1287,7 +1371,7 @@ function renderSide() {
   if (host && ROOM.waiting && ROOM.waiting.length) {
     h += '<div class="sec-t">Žádají o vstup (' + ROOM.waiting.length + ')' + (ROOM.waiting.length > 1 ? '<button class="sbtn ok" data-a="admitAll">Pustit všechny</button>' : "") + "</div>";
     ROOM.waiting.forEach(w => { h += '<div class="pp"><div class="a" style="background:' + colorOf(w.name) + '">' + esc(initials(w.name)) + '</div><div class="n"><div>' + esc(w.name) + "</div><small>" + ("čeká " + Math.max(1, Math.round((Date.now() - (w.at || Date.now())) / 60000)) + " min") + '</small></div><button class="sbtn no" data-a="deny" data-p="' + w.pid + '">Odmítnout</button><button class="sbtn ok" data-a="admit" data-p="' + w.pid + '">Pustit</button></div>'; });
-    if (ROOM.members.length >= ROOM.max) h += '<p class="note">Místnost je plná (nejvýš 4 lidé). Pustit dalšího půjde, až někdo odejde.</p>';
+    if (ROOM.members.length >= ROOM.max) h += '<p class="note">Místnost je plná (nejvýš ' + lidi(ROOM.max) + '). Pustit dalšího půjde, až někdo odejde.</p>';
   }
   const hands = ROOM.members.filter(m => stOf(m.pid).hand).sort((a, b) => (stOf(a.pid).ha || 0) - (stOf(b.pid).ha || 0)).map(m => m.pid);
   h += '<div class="sec-t">V místnosti' + (host && ROOM.members.length > 1 ? '<button class="sbtn no" data-a="muteAll">Ztlumit všechny</button>' : "") + "</div>";
