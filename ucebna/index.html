@@ -1000,8 +1000,9 @@ async function api(action,payload={}){
   if(!j.ok){ const er = new Error(j.error||'Chyba serveru.'); er.code=j.code||''; if(er.code==='auth' && bridge.authed){ bridge.authed=false; TOKEN=null; send('auth-error',{error:er.message}); } throw er; }
   return j.data;
 }
+const FILECACHE = {};
 const SRV_NEED = '2026-12-14a';
-const PAGE_VER = '2026-12-14a';
+const PAGE_VER = '2026-12-17a';
 /* automatická aktualizace: když je na GitHubu novější index.html, stránka se sama znovu načte
    (nová adresa s ?v=… obejde mezipaměť prohlížeče, IS po načtení znovu pošle přihlášení) */
 async function checkUpdate(){
